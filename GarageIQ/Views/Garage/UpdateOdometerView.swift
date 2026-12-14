@@ -16,11 +16,18 @@ struct UpdateOdometerView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Vehicle") { Text("\(vehicle.year) \(vehicle.make) \(vehicle.model)") }
-                Section("Odometer") {
+                Section {
+                    Label("\(vehicle.year) \(vehicle.make) \(vehicle.model)", systemImage: "car.fill")
+                } header: { Text("Vehicle") }
+                .listRowBackground(GarageTheme.surface)
+                Section {
                     TextField("Current mileage", text: $mileage).keyboardType(.numberPad)
-                    Text("Each reading helps GarageIQ learn your real driving pattern.").font(.caption).foregroundStyle(.secondary)
+                    Text("Last confirmed: \(vehicle.currentMileage.formatted()) mi")
+                        .font(.caption).foregroundStyle(.secondary)
+                } header: { Text("Odometer") } footer: {
+                    Text("New readings improve your mileage forecast. To correct a lower reading, edit the vehicle in Garage.")
                 }
+                .listRowBackground(GarageTheme.surface)
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
             .scrollContentBackground(.hidden).background(GarageTheme.background)

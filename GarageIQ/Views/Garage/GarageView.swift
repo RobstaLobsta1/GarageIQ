@@ -4,69 +4,66 @@ import SwiftData
 struct GarageView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Vehicle.dateAdded, order: .reverse) private var vehicles: [Vehicle]
+    @AppStorage("selectedVehicleID") private var selectedVehicleID = ""
     @State private var showingAddVehicle = false
     @State private var vehicleToEdit: Vehicle?
     @State private var vehicleToDelete: Vehicle?
     @State private var vehicleForOdometer: Vehicle?
     @State private var deleteError: String?
 
+    private var selectedVehicle: Vehicle? {
+        vehicles.first { $0.id.uuidString == selectedVehicleID } ?? vehicles.first
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(vehicles) { vehicle in
-                    Button {
-                        vehicleToEdit = vehicle
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(vehicle.nickname.isEmpty ? "\(vehicle.year) \(vehicle.make) \(vehicle.model)" : vehicle.nickname)
-                                .font(.headline)
-                            Text("\(String(vehicle.year)) \(vehicle.make) \(vehicle.model) \(vehicle.trim)")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            if vehicle.estimatedMilesPerPeriod != nil {
-                                TimelineView(.periodic(from: .now, by: 60)) { timeline in
-                                    Text("≈ \(vehicle.estimatedMileage(at: timeline.date).formatted()) miles estimated")
-                                        .font(.headline)
-                                }
-                                Text("\(vehicle.drivingPurpose ?? "Mixed use") · \(vehicle.estimatedMilesPerPeriod ?? 0) miles / \(vehicle.drivingPeriod == "Monthly" ? "month" : "week")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Text("\(vehicle.currentMileage.formatted()) miles confirmed")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                    .listRowBackground(GarageTheme.surface)
-                    .accessibilityHint("Edit vehicle")
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("Delete", role: .destructive) { vehicleToDelete = vehicle }
-                        Button("Edit") { vehicleToEdit = vehicle }
-                            .tint(.blue)
-                    }
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button("Odometer", systemImage: "gauge.with.dots.needle.50percent") { vehicleForOdometer = vehicle }
-                            .tint(GarageTheme.accent)
-                    }
-                }
-            }
-            .overlay {
+            Group {
                 if vehicles.isEmpty {
                     ContentUnavailableView {
                         Label("Your Garage Is Empty", systemImage: "car")
                     } description: {
-                        Text("Add your first vehicle to get started.")
+                        Text("Add a vehicle to start tracking mileage and maintenance.")
                     } actions: {
                         Button("Add Vehicle") { showingAddVehicle = true }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(GaragePrimaryButtonStyle())
                     }
+                } else {
+                    List {
+                        Section {
+                            ForEach(vehicles) { vehicle in
+                                vehicleRow(vehicle)
+                                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button("Delete", role: .destructive) { vehicleToDelete = vehicle }
+                                        Button("Edit") { vehicleToEdit = vehicle }.tint(GarageTheme.accent)
+                                    }
+                                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                        Button("Odometer", systemImage: "gauge.with.dots.needle.50percent") { vehicleForOdometer = vehicle }
+                                            .tint(GarageTheme.accent)
+                                    }
+                            }
+                        } header: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Your vehicles").font(.headline).foregroundStyle(.primary)
+                                Text("Select a vehicle to see it across GarageIQ.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            .textCase(nil)
+                            .padding(.bottom, 6)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
             }
-            .scrollContentBackground(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(GarageTheme.background)
             .toolbarBackground(GarageTheme.chrome, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("Garage")
+            .navigationBarTitleDisplayMode(.inline)
             .appearanceSettings()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -96,6 +93,88 @@ struct GarageView: View {
             } message: {
                 Text(deleteError ?? "Please try again.")
             }
+        }
+    }
+
+    private func vehicleRow(_ vehicle: Vehicle) -> some View {
+        let isSelected = selectedVehicle?.id == vehicle.id
+        let details = [String(vehicle.year), vehicle.make, vehicle.model, vehicle.trim]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        return HStack(alignment: .top, spacing: 12) {
+            Button {
+                selectedVehicleID = vehicle.id.uuidString
+            } label: {
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: "car.fill")
+                        .font(.headline)
+                        .foregroundStyle(GarageTheme.accent)
+                        .frame(width: 44, height: 44)
+                        .background(GarageTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(vehicle.nickname.isEmpty ? details : vehicle.nickname)
+                                .font(.headline).foregroundStyle(.primary)
+                            if isSelected {
+                                Text("Selected")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(GarageTheme.accent)
+                            }
+                        }
+                        if !vehicle.nickname.isEmpty {
+                            Text(details).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text(vehicle.currentMileage.formatted())
+                                .font(.title3.weight(.semibold)).monospacedDigit()
+                                .foregroundStyle(.primary)
+                            Text("mi confirmed").font(.caption).foregroundStyle(.secondary)
+                        }
+                        if vehicle.estimatedMilesPerPeriod != nil {
+                            TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                                Text("≈ \(vehicle.estimatedMileage(at: timeline.date).formatted()) mi estimated")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(vehicle.nickname.isEmpty ? details : vehicle.nickname), \(vehicle.currentMileage.formatted()) miles confirmed\(isSelected ? ", selected" : "")")
+            .accessibilityHint(isSelected ? "Selected vehicle" : "Select for dashboard and maintenance")
+
+            VStack(spacing: 0) {
+                Menu {
+                if !isSelected {
+                    Button("Select Vehicle", systemImage: "checkmark.circle") { selectedVehicleID = vehicle.id.uuidString }
+                }
+                Button("Update Mileage", systemImage: "gauge.with.dots.needle.50percent") { vehicleForOdometer = vehicle }
+                Button("Edit Vehicle", systemImage: "pencil") { vehicleToEdit = vehicle }
+                Button("Delete Vehicle", systemImage: "trash", role: .destructive) { vehicleToDelete = vehicle }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Vehicle options for \(vehicle.nickname.isEmpty ? details : vehicle.nickname)")
+                Button("Edit") { vehicleToEdit = vehicle }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(GarageTheme.accent)
+                    .frame(minWidth: 44, minHeight: 36)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit \(vehicle.nickname.isEmpty ? details : vehicle.nickname)")
+            }
+        }
+        .padding(16)
+        .background(GarageTheme.surface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(isSelected ? GarageTheme.accent.opacity(0.55) : GarageTheme.border.opacity(0.25), lineWidth: 1)
+                .allowsHitTesting(false)
         }
     }
 

@@ -5,12 +5,12 @@ GarageIQ is a native iOS vehicle maintenance tracker developed for CPSC 411 Mobi
 ## Features
 
 - **Garage:** add, edit, and delete vehicles; track confirmed odometer readings; store optional VIN and license plate locally. Deleting a vehicle also removes its service records and reminders after confirmation.
-- **Dashboard:** select a vehicle, update mileage, review recent services and upcoming or overdue reminders, see current-month spending and a mileage forecast, and open vehicle analysis.
+- **Home:** select a vehicle, update mileage, review recent services and upcoming or overdue reminders, and open vehicle analysis. Vehicle Insights contains mileage forecasts, spending summaries, and a maintenance calendar.
 - **Maintenance:** add, view, search, filter, edit, and delete service records. Attach, replace, or remove a locally stored, downsampled receipt image from service details. Blank cost means unknown; a zero cost is a recorded free service. Historical service mileage does not overwrite the confirmed odometer.
 - **Reminders:** create and edit date, mileage, or combined deadlines, optionally with repeat intervals and local alerts. Completing a reminder records the actual service; a recurring reminder advances to its next deadline.
 - **Assistant:** chat with selected-vehicle context or request structured analysis. Supported typed changes are shown for review before the app saves them.
 
-Screenshots: add screenshots of the running application here before submission.
+**Sample data:** open Settings and select **Add Sample Vehicle** to populate a clearly labeled vehicle with mileage history, service records, and reminders. Sample reminders do not enable notifications. Selecting it again does not create a duplicate; remove it from Garage when finished.
 
 ## Technology and architecture
 
@@ -37,7 +37,8 @@ Mileage predictions are local estimates based on the driving profile and eligibl
 1. Open `GarageIQ.xcodeproj` in Xcode with the iOS 17 or newer SDK.
 2. Select the **GarageIQ** scheme and an available iPhone simulator.
 3. Build and run using Command-B and Command-R.
-4. For a physical device, configure your own signing team and an appropriate unique bundle identifier. The checked-in identifier is `com.example.GarageIQ`.
+4. To explore the app with prepared data, open Settings and choose **Add Sample Vehicle**.
+5. For a physical device, configure your own signing team and an appropriate unique bundle identifier. The checked-in identifier is `com.example.GarageIQ`.
 
 From the repository root with full Xcode selected:
 

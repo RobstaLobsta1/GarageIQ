@@ -1,19 +1,30 @@
 import SwiftUI
 import SwiftData
 
+enum GarageTab: Hashable {
+    case home, garage, maintenance, reminders, assistant
+}
+
 struct MainTabView: View {
+    @State private var selectedTab: GarageTab = .home
+
     var body: some View {
-        TabView {
-            NavigationStack { ChatView() }
-                .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
-            DashboardView()
-                .tabItem { Label("Dashboard", systemImage: "gauge.with.dots.needle.67percent") }
+        TabView(selection: $selectedTab) {
+            DashboardView(selectedTab: $selectedTab)
+                .tabItem { Label("Home", systemImage: "square.grid.2x2") }
+                .tag(GarageTab.home)
+            GarageView()
+                .tabItem { Label("Garage", systemImage: "car.side") }
+                .tag(GarageTab.garage)
             MaintenanceView()
-                .tabItem { Label("Maintenance", systemImage: "wrench.and.screwdriver") }
+                .tabItem { Label("Service", systemImage: "wrench.and.screwdriver") }
+                .tag(GarageTab.maintenance)
             RemindersView()
                 .tabItem { Label("Reminders", systemImage: "bell") }
-            GarageView()
-                .tabItem { Label("Garage", systemImage: "car") }
+                .tag(GarageTab.reminders)
+            NavigationStack { ChatView() }
+                .tabItem { Label("Assistant", systemImage: "sparkles") }
+                .tag(GarageTab.assistant)
         }
         .tint(GarageTheme.accent)
         .toolbarBackground(GarageTheme.chrome, for: .tabBar)

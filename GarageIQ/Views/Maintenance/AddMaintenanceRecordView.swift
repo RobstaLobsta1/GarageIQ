@@ -21,16 +21,27 @@ struct AddMaintenanceRecordView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Vehicle") {
-                    Text("\(String(vehicle.year)) \(vehicle.make) \(vehicle.model)")
-                    if !vehicle.nickname.isEmpty { Text(vehicle.nickname).foregroundStyle(.secondary) }
-                }
-                Section("Service") {
+                Section {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(vehicle.nickname.isEmpty ? "\(String(vehicle.year)) \(vehicle.make) \(vehicle.model)" : vehicle.nickname)
+                                .font(.headline)
+                            if !vehicle.nickname.isEmpty {
+                                Text("\(String(vehicle.year)) \(vehicle.make) \(vehicle.model)").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "car.fill").foregroundStyle(GarageTheme.accent)
+                    }
+                } header: { Text("Vehicle") }
+                .listRowBackground(GarageTheme.surface)
+                Section("Service details") {
                     TextField("Service type", text: $form.serviceType)
                     DatePicker("Date", selection: $form.date, displayedComponents: .date)
-                    TextField("Mileage", text: $form.mileage)
+                    TextField("Mileage at service", text: $form.mileage)
                         .keyboardType(.numberPad)
                 }
+                .listRowBackground(GarageTheme.surface)
                 Section {
                     TextField("Cost (optional)", text: $form.cost)
                         .keyboardType(.numbersAndPunctuation)
@@ -38,12 +49,14 @@ struct AddMaintenanceRecordView: View {
                 } header: {
                     Text("Cost and shop")
                 } footer: {
-                    Text("Use a decimal point for cost, such as 89.95. Leave blank if unknown.")
+                    Text("Use a decimal point (89.95); leave the cost blank if unknown.")
                 }
+                .listRowBackground(GarageTheme.surface)
                 Section("Notes") {
                     TextField("Notes", text: $form.notes, axis: .vertical)
-                        .lineLimit(4...10)
+                        .lineLimit(3...8)
                 }
+                .listRowBackground(GarageTheme.surface)
                 if showValidation && !form.validationErrors.isEmpty {
                     Section("Please check these fields") {
                         ForEach(form.validationErrors, id: \.self) { Text($0).foregroundStyle(.red) }

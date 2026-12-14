@@ -2,9 +2,9 @@ import SwiftUI
 import SwiftData
 
 struct ChatView: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.modelContext) private var context
-    @Query private var vehicles: [Vehicle]
+    @Environment(\.colorScheme) private var colorScheme
+    @Query(sort: \Vehicle.dateAdded, order: .reverse) private var vehicles: [Vehicle]
     @Query(sort: \ChatConversation.createdAt, order: .reverse) private var conversations: [ChatConversation]
     @State private var deletionMessageID: UUID?
     @State private var receivedProposal: VehicleProposal?
@@ -22,6 +22,12 @@ struct ChatView: View {
     @State private var busy = false
 
     private var selectedVehicle: Vehicle? { vehicles.first { $0.id.uuidString == selectedVehicleKey } }
+    private var selectedVehicleName: String {
+        selectedVehicle.map { $0.nickname.isEmpty ? "\($0.year) \($0.make) \($0.model)" : $0.nickname } ?? "Choose vehicle"
+    }
+    private var canSend: Bool {
+        canContinueConversation && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private let emptyContextID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     private var currentContextID: UUID { selectedVehicle?.id ?? emptyContextID }
     private var canContinueConversation: Bool {
@@ -31,27 +37,17 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !vehicles.isEmpty {
-                Picker("Vehicle", selection: $selectedVehicleKey) {
-                    ForEach(vehicles) { vehicle in
-                        Text(vehicle.nickname.isEmpty ? "\(vehicle.year) \(vehicle.make) \(vehicle.model)" : vehicle.nickname)
-                            .tag(vehicle.id.uuidString)
-                    }
-                }.padding(.horizontal).disabled(busy)
-            }
-            DisclosureGroup("Conversations") {
-                Menu("Saved conversations") {
-                    ForEach(conversations) { chat in
-                        Button(chat.title) { load(chat) }
-                    }
-                }.disabled(busy)
-                Button("New conversation") { consentedVehicleKey = nil; conversation = nil; loadedConversation = false; messages = []; error = nil; partial = "" }.disabled(busy)
-            }.padding()
-            Text("General maintenance guidance only. For safety-critical concerns, consult a qualified technician.")
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+            contextBar
             if !canContinueConversation {
-                Text("This conversation belongs to a different vehicle or an earlier version. Start a new conversation to send messages for this vehicle.")
-                    .font(.caption).foregroundStyle(.orange).padding(.horizontal)
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "info.circle")
+                    Text("This conversation belongs to another vehicle or an earlier version. Start a new conversation to continue.")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
             }
             conversationMessages
             messageInput
@@ -60,7 +56,7 @@ struct ChatView: View {
         .background(GarageTheme.background)
         .toolbarBackground(GarageTheme.chrome, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .navigationTitle("GarageIQ Chat")
+        .navigationTitle("Assistant")
         .appearanceSettings()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -101,49 +97,207 @@ struct ChatView: View {
         .onChange(of: selectedVehicleKey) { _, _ in
             task?.cancel()
             consentedVehicleKey = nil
-            conversation = nil; loadedConversation = false; messages = []; draft = ""; partial = ""; error = nil
+            conversation = nil; loadedConversation = false; messages = []; partial = ""; error = nil
         }
         .onDisappear { task?.cancel(); consentedVehicleKey = nil }
     }
 
+    private var contextBar: some View {
+        HStack(spacing: 10) {
+            if vehicles.isEmpty {
+                Label("Your garage", systemImage: "car.side")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+            } else {
+                Menu {
+                    ForEach(vehicles) { vehicle in
+                        let name = vehicle.nickname.isEmpty ? "\(vehicle.year) \(vehicle.make) \(vehicle.model)" : vehicle.nickname
+                        Button {
+                            selectedVehicleKey = vehicle.id.uuidString
+                        } label: {
+                            if selectedVehicleKey == vehicle.id.uuidString { Label(name, systemImage: "checkmark") }
+                            else { Text(name) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "car.side.fill")
+                            .foregroundStyle(GarageTheme.accent)
+                        Text(selectedVehicleName)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(GarageTheme.surface, in: Capsule())
+                }
+                .accessibilityLabel("Selected vehicle")
+                .accessibilityValue(selectedVehicleName)
+                .disabled(busy)
+            }
+            Spacer(minLength: 8)
+            Menu {
+                Button("New conversation", systemImage: "square.and.pencil") {
+                    consentedVehicleKey = nil
+                    conversation = nil
+                    loadedConversation = false
+                    messages = []
+                    error = nil
+                    partial = ""
+                }
+                if !conversations.isEmpty {
+                    Section("Saved conversations") {
+                        ForEach(conversations) { chat in
+                            Button(chat.title) { load(chat) }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .background(GarageTheme.surface, in: Circle())
+            }
+            .accessibilityLabel("Conversations")
+            .disabled(busy)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+    }
+
     private var messageInput: some View {
-            HStack {
-                TextField("Tell me about your vehicles", text: $draft, axis: .vertical)
+        VStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("Ask about your vehicle", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
                     .textFieldStyle(.plain)
-                    .padding(12)
-                    .background(GarageTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(GarageTheme.border, lineWidth: 1))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                    .frame(minHeight: 48)
+                    .background(GarageTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+                    .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(GarageTheme.border.opacity(0.35)))
                     .disabled(busy)
-                if busy { Button("Stop") { task?.cancel() } }
-                else { Button("Send") { requestSend() }.disabled(!canContinueConversation || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-            }.padding()
-                .background(GarageTheme.chrome)
+                if busy {
+                    Button { task?.cancel() } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.subheadline.weight(.bold))
+                            .frame(width: 48, height: 48)
+                    }
+                    .accessibilityLabel("Stop response")
+                    .buttonStyle(.bordered)
+                    .clipShape(Circle())
+                } else {
+                    Button(action: requestSend) {
+                        Image(systemName: "arrow.up")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+                            .frame(width: 48, height: 48)
+                            .background(GarageTheme.accent, in: Circle())
+                    }
+                    .accessibilityLabel("Send message")
+                    .buttonStyle(.plain)
+                    .opacity(canSend ? 1 : 0.45)
+                    .disabled(!canSend)
+                }
+            }
+            Text("General guidance only. Consult a qualified technician for safety concerns.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background(GarageTheme.background)
     }
 
     private var conversationMessages: some View {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(messages) { message in
-                            bubble(message.content, user: message.role == "user")
-                            if let proposal = message.proposal { proposalCard(proposal, message: message) }
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if messages.isEmpty && !busy { welcome }
+                    ForEach(messages) { message in
+                        bubble(message.content, user: message.role == "user")
+                        if let proposal = message.proposal { proposalCard(proposal, message: message) }
+                    }
+                    if busy {
+                        bubble(pending, user: true)
+                        if partial.isEmpty {
+                            HStack(spacing: 10) {
+                                ProgressView().controlSize(.small)
+                                Text("Thinking about your garage…").foregroundStyle(.secondary)
+                            }
+                            .font(.subheadline)
+                            .padding(.vertical, 8)
+                            .accessibilityLabel("Assistant is replying")
+                        } else {
+                            bubble(partial, user: false)
                         }
-                        if messages.isEmpty && !busy {
-                            Text("Tell me about your garage. You can add your first vehicle here, update an odometer, or ask for a maintenance analysis of the selected vehicle.")
-                                .foregroundStyle(.secondary)
-                        }
-                        if busy {
-                            bubble(pending, user: true)
-                            if partial.isEmpty { ProgressView("Replying…") } else { bubble(partial, user: false) }
-                        }
-                        if let error { Text(error).foregroundStyle(.red).font(.callout) }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }.padding()
+                    }
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                            .accessibilityLabel(error)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
                 }
-                .onChange(of: partial) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
-                .onChange(of: messages.count) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: partial) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: messages.count) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+        }
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Image(systemName: "sparkles")
+                .font(.title2.weight(.medium))
+                .foregroundStyle(GarageTheme.accent)
+                .frame(width: 52, height: 52)
+                .background(GarageTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 17))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 7) {
+                Text("How can I help?")
+                    .font(.title2.weight(.semibold))
+                Text("Ask about maintenance, explore your history, or plan your next service.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                suggestion("What should I service soon?", icon: "wrench.and.screwdriver")
+                suggestion("When was my last oil change?", icon: "clock.arrow.circlepath")
+            }
+        }
+        .padding(.top, 22)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func suggestion(_ title: String, icon: String) -> some View {
+        Button { draft = title } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).foregroundStyle(GarageTheme.accent)
+                Text(title).foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .background(GarageTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .disabled(busy || !canContinueConversation || !draft.isEmpty)
     }
 
     private func requestSend() {
@@ -153,7 +307,11 @@ struct ChatView: View {
     }
 
     private func proposalCard(_ proposal: VehicleProposal, message: ChatMessage) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("SUGGESTED ACTION", systemImage: "sparkles")
+                .font(.caption2.weight(.bold))
+                .tracking(0.8)
+                .foregroundStyle(GarageTheme.accent)
             Text(proposal.operation == "record" ? "Record completed service" : proposal.operation == "schedule" ? "Schedule maintenance" : (proposal.operation == "delete" ? "Delete vehicle" : (proposal.operation == "add" ? "Add vehicle" : "Update vehicle"))).font(.headline)
             if let target = message.proposalTarget {
                 Text(target)
@@ -173,7 +331,12 @@ struct ChatView: View {
                 Text("Saved in GarageIQ; phone notifications are not enabled. If both deadlines are set, whichever comes first applies.").font(.caption).foregroundStyle(.secondary)
             }
             ForEach(proposal.fields, id: \.0) { field in
-                HStack { Text(field.0).foregroundStyle(.secondary); Spacer(); Text(field.1) }
+                HStack(alignment: .top, spacing: 12) {
+                    Text(field.0).foregroundStyle(.secondary)
+                    Spacer(minLength: 10)
+                    Text(field.1).multilineTextAlignment(.trailing)
+                }
+                .font(.subheadline)
             }
             if message.proposalStatus == "pending" {
                 if proposal.needsRequiredDrivingProfile {
@@ -188,7 +351,7 @@ struct ChatView: View {
                         Button("Delete vehicle…", role: .destructive) { deletionMessageID = message.id }.buttonStyle(.bordered)
                     } else {
                         Button(proposal.operation == "record" ? "Save service" : proposal.operation == "schedule" ? "Save schedule" : "Save vehicle") { resolve(message.id, save: true) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(GaragePrimaryButtonStyle())
                             .disabled(!proposal.isValid)
                     }
                     Button("Dismiss") { resolve(message.id, save: false) }.buttonStyle(.bordered)
@@ -199,9 +362,11 @@ struct ChatView: View {
                      : (message.proposalStatus == "continued" ? "Continued in chat" : "Dismissed"))
                     .font(.caption)
             }
-        }.padding()
-            .background(GarageTheme.surface, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(GarageTheme.border, lineWidth: 1))
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GarageTheme.surface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(GarageTheme.border.opacity(0.35), lineWidth: 1))
     }
 
     private func fingerprint(_ vehicle: Vehicle) -> String {
@@ -294,14 +459,25 @@ struct ChatView: View {
     }
 
     private func bubble(_ text: String, user: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(user ? "You" : "GarageIQ").font(.caption).foregroundStyle(.secondary)
-            Text(text).textSelection(.enabled)
+        HStack(alignment: .bottom, spacing: 8) {
+            if user { Spacer(minLength: 48) }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(user ? "You" : "GARAGEIQ")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(user ? Color.secondary : GarageTheme.accent)
+                Text(text)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .background(user ? GarageTheme.userBubble : GarageTheme.surface,
+                        in: RoundedRectangle(cornerRadius: 19))
+            if !user { Spacer(minLength: 25) }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: user ? .trailing : .leading)
-        .background(colorScheme == .dark ? (user ? GarageTheme.userBubble : GarageTheme.surface) : (user ? Color.blue.opacity(0.12) : Color.secondary.opacity(0.08)), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(GarageTheme.border.opacity(colorScheme == .dark ? 1 : 0.35), lineWidth: 1))
     }
 
     private func load(_ chat: ChatConversation) {

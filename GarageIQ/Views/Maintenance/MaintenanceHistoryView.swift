@@ -39,37 +39,47 @@ struct MaintenanceHistoryView: View {
     var body: some View {
         List {
             if !records.isEmpty {
-                Picker("Service type", selection: $category) {
-                    Text("All services").tag("All services")
-                    ForEach(categories, id: \.self) { Text($0).tag($0) }
-                }
-                .listRowBackground(GarageTheme.surface)
-            }
-            ForEach(visibleRecords) { record in
-                NavigationLink {
-                    MaintenanceRecordDetailView(vehicle: vehicle, record: record)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(record.serviceType).font(.headline)
-                        Text(record.date, format: .dateTime.month().day().year())
-                        HStack {
-                            Text("\(record.mileage.formatted()) miles")
-                            if let cost = record.cost {
-                                Text(cost.formatted(.currency(code: "USD")))
-                            }
+                Section {
+                    ForEach(visibleRecords) { record in
+                        NavigationLink {
+                            MaintenanceRecordDetailView(vehicle: vehicle, record: record)
+                        } label: {
+                            serviceRow(record)
                         }
-                        if !record.shopName.isEmpty { Text(record.shopName) }
+                        .listRowBackground(GarageTheme.surface)
+                        .listRowSeparatorTint(GarageTheme.border.opacity(0.25))
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button("Delete", role: .destructive) { recordToDelete = record }
+                            Button("Edit") { recordToEdit = record }.tint(GarageTheme.accent)
+                        }
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                }
-                .listRowBackground(GarageTheme.surface)
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button("Delete", role: .destructive) { recordToDelete = record }
-                    Button("Edit") { recordToEdit = record }.tint(.blue)
+                } header: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Service history").font(.headline).foregroundStyle(.primary)
+                            Text("\(records.count) recorded service\(records.count == 1 ? "" : "s")")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Menu {
+                            Picker("Service type", selection: $category) {
+                                Text("All services").tag("All services")
+                                ForEach(categories, id: \.self) { Text($0).tag($0) }
+                            }
+                        } label: {
+                            Label(category == "All services" ? "Filter" : category, systemImage: "line.3.horizontal.decrease.circle")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .accessibilityLabel("Filter by service type")
+                        .accessibilityValue(category)
+                    }
+                    .textCase(nil)
+                    .padding(.vertical, 4)
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
         .searchable(text: $search, prompt: "Search services, shops, and notes")
         .onChange(of: categories) { _, updated in
             if category != "All services" && !updated.contains(category) { category = "All services" }
@@ -79,12 +89,18 @@ struct MaintenanceHistoryView: View {
                 ContentUnavailableView {
                     Label("No Maintenance Yet", systemImage: "wrench.and.screwdriver")
                 } description: {
-                    Text("Record the first service for this vehicle.")
+                    Text("Add a service to start building this vehicle’s history.")
                 } actions: {
-                    Button("Add Service") { showingAdd = true }.buttonStyle(.borderedProminent)
+                    Button("Add Service") { showingAdd = true }.buttonStyle(GaragePrimaryButtonStyle())
                 }
             } else if visibleRecords.isEmpty {
-                ContentUnavailableView.search(text: search)
+                ContentUnavailableView {
+                    Label("No Matching Services", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Try a different search or service filter.")
+                } actions: {
+                    Button("Clear Filters") { search = ""; category = "All services" }
+                }
             }
         }
         .toolbar {
@@ -108,6 +124,32 @@ struct MaintenanceHistoryView: View {
         )) {
             Button("OK", role: .cancel) { deleteError = nil }
         } message: { Text(deleteError ?? "Please try again.") }
+    }
+
+    private func serviceRow(_ record: MaintenanceRecord) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "wrench.and.screwdriver")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(GarageTheme.accent)
+                .frame(width: 40, height: 40)
+                .background(GarageTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(record.serviceType).font(.headline).foregroundStyle(.primary)
+                Text("\(record.date.formatted(date: .abbreviated, time: .omitted)) · \(record.mileage.formatted()) mi")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if !record.shopName.isEmpty {
+                    Text(record.shopName).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+            if let cost = record.cost {
+                Text(cost.formatted(.currency(code: "USD")))
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(.primary)
+            }
+        }
+        .padding(.vertical, 7)
     }
 
     private func delete(_ record: MaintenanceRecord) {
