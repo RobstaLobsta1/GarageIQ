@@ -7,6 +7,8 @@ struct ScheduledMaintenanceList: View {
     private var reminders: [MaintenanceReminder]
     @State private var pendingCompletion: MaintenanceReminder?
     @State private var pendingDeletion: MaintenanceReminder?
+    @State private var pendingEdit: MaintenanceReminder?
+    @State private var updatingAlertID: UUID?
     @State private var error: String?
     var limit: Int? = nil
 
@@ -41,11 +43,12 @@ struct ScheduledMaintenanceList: View {
                     if !reminder.notes.isEmpty { Text(reminder.notes).font(.caption) }
                     HStack {
                         Button("Complete & record") { pendingCompletion = reminder }.buttonStyle(.bordered)
-                        Button(reminder.notificationEnabled ? "Alerts on" : "Enable alert", systemImage: reminder.notificationEnabled ? "bell.fill" : "bell") {
-                            toggleAlert(reminder)
-                        }.buttonStyle(.borderless)
-                        Spacer()
-                        Button("Delete", role: .destructive) { pendingDeletion = reminder }.buttonStyle(.borderless)
+                        Menu("More", systemImage: "ellipsis.circle") {
+                            Button("Edit reminder", systemImage: "pencil") { pendingEdit = reminder }
+                            Button(reminder.notificationEnabled ? "Turn alerts off" : "Enable alert", systemImage: reminder.notificationEnabled ? "bell.slash" : "bell") { toggleAlert(reminder) }
+                                .disabled(updatingAlertID != nil)
+                            Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = reminder }
+                        }
                     }
                 }
                 Divider()
@@ -59,9 +62,15 @@ struct ScheduledMaintenanceList: View {
             if let vehicle = reminder.vehicle { AddMaintenanceRecordView(vehicle: vehicle, reminder: reminder) }
             else { ContentUnavailableView("Vehicle Missing", systemImage: "exclamationmark.triangle", description: Text("This reminder is no longer linked to a vehicle.")) }
         }
+        .sheet(item: $pendingEdit) { ScheduleMaintenanceView(reminder: $0) }
         .confirmationDialog("Delete this schedule?", isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }), titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
-                if let reminder = pendingDeletion { ReminderNotificationService.cancel(reminder); context.delete(reminder); save() }
+                if let reminder = pendingDeletion {
+                    let id = reminder.id.uuidString
+                    context.delete(reminder)
+                    do { try context.save(); ReminderNotificationService.cancel(ids: [id]) }
+                    catch { context.rollback(); self.error = "The reminder could not be deleted. Please try again." }
+                }
                 pendingDeletion = nil
             }
         }
@@ -70,25 +79,41 @@ struct ScheduledMaintenanceList: View {
         } message: { Text(error ?? "Please try again.") }
     }
 
-    private func toggleAlert(_ reminder: MaintenanceReminder) {
+    @MainActor private func toggleAlert(_ reminder: MaintenanceReminder) {
+        guard updatingAlertID == nil else { return }
         if reminder.notificationEnabled {
             reminder.notificationEnabled = false
-            ReminderNotificationService.cancel(reminder)
-            save()
+            do {
+                try context.save()
+                ReminderNotificationService.cancel(reminder)
+            } catch {
+                context.rollback()
+                self.error = "The alert setting could not be saved. Please try again."
+            }
         } else {
+            updatingAlertID = reminder.id
             reminder.notificationEnabled = true
-            Task {
-                let enabled = await ReminderNotificationService.enableAndSchedule(reminder)
-                await MainActor.run {
-                    reminder.notificationEnabled = enabled
-                    if !enabled { error = "Notifications are disabled. Enable them for GarageIQ in Settings." }
-                    save()
+            do { try context.save() }
+            catch {
+                context.rollback()
+                updatingAlertID = nil
+                self.error = "The alert setting could not be saved. Please try again."
+                return
+            }
+            Task { @MainActor in
+                let result = await ReminderNotificationService.enableAndSchedule(reminder)
+                switch result {
+                case .scheduled: break
+                case .noUpcomingDate:
+                    self.error = "The reminder is saved. No alert can be scheduled until it has a future date or a mileage forecast."
+                case .denied, .failed:
+                    reminder.notificationEnabled = false
+                    do { try context.save() } catch { context.rollback() }
+                    ReminderNotificationService.cancel(reminder)
+                    self.error = "The reminder remains in GarageIQ. Enable notifications in Settings and try again."
                 }
+                updatingAlertID = nil
             }
         }
-    }
-
-    private func save() {
-        do { try context.save() } catch { context.rollback(); self.error = error.localizedDescription }
     }
 }

@@ -13,23 +13,115 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var partial = ""
     @State private var pending = ""
-    @State private var endpoint = "https://garageiq-api.onrender.com/chat"
+    @AppStorage("selectedVehicleID") private var selectedVehicleKey = ""
+    @State private var consentedVehicleKey: String?
+    @State private var showingConsent = false
+    @State private var loadedConversation = false
     @State private var error: String?
     @State private var task: Task<Void, Never>?
     @State private var busy = false
 
+    private var selectedVehicle: Vehicle? { vehicles.first { $0.id.uuidString == selectedVehicleKey } }
+    private let emptyContextID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+    private var currentContextID: UUID { selectedVehicle?.id ?? emptyContextID }
+    private var canContinueConversation: Bool {
+        guard let conversation else { return true }
+        return conversation.vehicleID == currentContextID && !(loadedConversation && conversation.vehicleID == emptyContextID)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            if !vehicles.isEmpty {
+                Picker("Vehicle", selection: $selectedVehicleKey) {
+                    ForEach(vehicles) { vehicle in
+                        Text(vehicle.nickname.isEmpty ? "\(vehicle.year) \(vehicle.make) \(vehicle.model)" : vehicle.nickname)
+                            .tag(vehicle.id.uuidString)
+                    }
+                }.padding(.horizontal).disabled(busy)
+            }
             DisclosureGroup("Conversations") {
                 Menu("Saved conversations") {
                     ForEach(conversations) { chat in
                         Button(chat.title) { load(chat) }
                     }
                 }.disabled(busy)
-                Button("New conversation") { conversation = nil; messages = []; error = nil; partial = "" }.disabled(busy)
+                Button("New conversation") { consentedVehicleKey = nil; conversation = nil; loadedConversation = false; messages = []; error = nil; partial = "" }.disabled(busy)
             }.padding()
-            Text("Chats are saved on this device. Sending shares this conversation and all saved vehicles’ specs, mileage, driving profile, service history and schedules with your backend and OpenAI. Saved VIN, plate, shops, costs and notes are excluded.")
+            Text("General maintenance guidance only. For safety-critical concerns, consult a qualified technician.")
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+            if !canContinueConversation {
+                Text("This conversation belongs to a different vehicle or an earlier version. Start a new conversation to send messages for this vehicle.")
+                    .font(.caption).foregroundStyle(.orange).padding(.horizontal)
+            }
+            conversationMessages
+            messageInput
+        }
+        .scrollContentBackground(.hidden)
+        .background(GarageTheme.background)
+        .toolbarBackground(GarageTheme.chrome, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .navigationTitle("GarageIQ Chat")
+        .appearanceSettings()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Menu {
+                Button("Analyze selected vehicle") { draft = "Analyze the maintenance records for my selected vehicle. What needs attention, and what information is missing?" }
+                Button("Review driving estimate") { draft = "Help me review this vehicle’s driving estimate. Ask about my routine and explain a plausible weekly mileage range before suggesting changes." }
+            } label: { Label("Analyze", systemImage: "sparkles") }
+            .disabled(busy || !draft.isEmpty)
+        }
+        .alert("Delete vehicle and its history?", isPresented: Binding(get: { deletionMessageID != nil }, set: { if !$0 { deletionMessageID = nil } })) {
+            Button("Delete vehicle", role: .destructive) {
+                if let id = deletionMessageID { resolve(id, save: true) }
+                deletionMessageID = nil
+            }
+            Button("Cancel", role: .cancel) { deletionMessageID = nil }
+        } message: {
+            Text("This permanently removes the vehicle, its maintenance records and scheduled maintenance. Chat history is kept.")
+        }
+        .alert("Share with GarageIQ Assistant?", isPresented: $showingConsent) {
+            Button("Cancel", role: .cancel) { }
+            Button("Share and Send") {
+                consentedVehicleKey = selectedVehicleKey
+                task = Task { await send() }
+            }
+        } message: {
+            Text("This and later messages in this conversation, including past proposal details, are sent with the selected vehicle's specifications, mileage, driving profile, service dates, reminders, and aggregate maintenance spending totals (if a vehicle is selected) to the GarageIQ backend and OpenAI. Saved VIN, license plate, shop, individual costs, and notes are excluded from the vehicle snapshot, but may be shared if typed or included in earlier proposals. Consent lasts until you change vehicles or leave this screen.")
+        }
+        .onAppear {
+            if !vehicles.contains(where: { $0.id.uuidString == selectedVehicleKey }) {
+                selectedVehicleKey = vehicles.first?.id.uuidString ?? ""
+            }
+        }
+        .onChange(of: vehicles.map(\.id)) { _, _ in
+            if !vehicles.contains(where: { $0.id.uuidString == selectedVehicleKey }) {
+                selectedVehicleKey = vehicles.first?.id.uuidString ?? ""
+            }
+        }
+        .onChange(of: selectedVehicleKey) { _, _ in
+            task?.cancel()
+            consentedVehicleKey = nil
+            conversation = nil; loadedConversation = false; messages = []; draft = ""; partial = ""; error = nil
+        }
+        .onDisappear { task?.cancel(); consentedVehicleKey = nil }
+    }
+
+    private var messageInput: some View {
+            HStack {
+                TextField("Tell me about your vehicles", text: $draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .textFieldStyle(.plain)
+                    .padding(12)
+                    .background(GarageTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(GarageTheme.border, lineWidth: 1))
+                    .disabled(busy)
+                if busy { Button("Stop") { task?.cancel() } }
+                else { Button("Send") { requestSend() }.disabled(!canContinueConversation || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+            }.padding()
+                .background(GarageTheme.chrome)
+    }
+
+    private var conversationMessages: some View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
@@ -38,7 +130,7 @@ struct ChatView: View {
                             if let proposal = message.proposal { proposalCard(proposal, message: message) }
                         }
                         if messages.isEmpty && !busy {
-                            Text("Tell me about your garage. You can add your first vehicle here, update an odometer, or ask for a maintenance analysis of your whole garage.")
+                            Text("Tell me about your garage. You can add your first vehicle here, update an odometer, or ask for a maintenance analysis of the selected vehicle.")
                                 .foregroundStyle(.secondary)
                         }
                         if busy {
@@ -52,43 +144,12 @@ struct ChatView: View {
                 .onChange(of: partial) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
                 .onChange(of: messages.count) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            HStack {
-                TextField("Tell me about your vehicles", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.plain)
-                    .padding(12)
-                    .background(GarageTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(GarageTheme.border, lineWidth: 1))
-                    .disabled(busy)
-                if busy { Button("Stop") { task?.cancel() } }
-                else { Button("Send") { task = Task { await send() } }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-            }.padding()
-                .background(GarageTheme.chrome)
-        }
-        .scrollContentBackground(.hidden)
-        .background(GarageTheme.background)
-        .toolbarBackground(GarageTheme.chrome, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .navigationTitle("GarageIQ Chat")
-        .appearanceSettings()
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            Menu {
-                Button("Analyze my garage") { draft = "Analyze the maintenance records for every vehicle in my garage. What needs attention, and what information is missing?" }
-                Button("Review driving estimates") { draft = "Help me review my vehicles’ driving estimates. Ask about my routine and explain a plausible weekly mileage range before suggesting changes." }
-            } label: { Label("Analyze", systemImage: "sparkles") }
-            .disabled(busy || !draft.isEmpty)
-        }
-        .alert("Delete vehicle and its history?", isPresented: Binding(get: { deletionMessageID != nil }, set: { if !$0 { deletionMessageID = nil } })) {
-            Button("Delete vehicle", role: .destructive) {
-                if let id = deletionMessageID { resolve(id, save: true) }
-                deletionMessageID = nil
-            }
-            Button("Cancel", role: .cancel) { deletionMessageID = nil }
-        } message: {
-            Text("This permanently removes the vehicle, its maintenance records and scheduled maintenance. Chat history is kept.")
-        }
-        .onDisappear { task?.cancel() }
+    }
+
+    private func requestSend() {
+        guard !busy, canContinueConversation else { return }
+        if consentedVehicleKey == selectedVehicleKey { task = Task { await send() } }
+        else { showingConsent = true }
     }
 
     private func proposalCard(_ proposal: VehicleProposal, message: ChatMessage) -> some View {
@@ -101,6 +162,12 @@ struct ChatView: View {
             }
             if proposal.operation == "delete" {
                 Text("Permanently removes this vehicle, its maintenance records and scheduled maintenance.").foregroundStyle(.red)
+            }
+            if proposal.operation == "update", let mileage = proposal.currentMileage,
+               let vehicle = vehicles.first(where: { $0.id.uuidString == proposal.vehicleID }),
+               mileage < vehicle.currentMileage {
+                Text("Odometer correction: this lowers the confirmed reading. Confirm only if the existing reading is inaccurate.")
+                    .font(.caption).foregroundStyle(.orange)
             }
             if proposal.operation == "schedule" {
                 Text("Saved in GarageIQ; phone notifications are not enabled. If both deadlines are set, whichever comes first applies.").font(.caption).foregroundStyle(.secondary)
@@ -125,7 +192,7 @@ struct ChatView: View {
                             .disabled(!proposal.isValid)
                     }
                     Button("Dismiss") { resolve(message.id, save: false) }.buttonStyle(.bordered)
-                }.disabled(busy)
+                }.disabled(busy || !canContinueConversation)
             } else {
                 Text(message.proposalStatus == "saved"
                      ? (proposal.operation == "delete" ? "Vehicle deleted" : (proposal.operation == "record" ? "Service saved" : proposal.operation == "schedule" ? "Schedule saved" : "Saved to your garage"))
@@ -151,6 +218,9 @@ struct ChatView: View {
         guard let index = messages.firstIndex(where: { $0.id == messageID }),
               messages[index].proposalStatus == "pending", let proposal = messages[index].proposal,
               let conversation else { return }
+        var deletedReminderIDs: [String] = []
+        var deletedRecordIDs: [UUID] = []
+        var vehicleToRefresh: Vehicle?
         do {
             if save {
                 guard proposal.isValid else { throw changeError("This proposal is invalid. Ask the assistant to correct it.") }
@@ -179,6 +249,8 @@ struct ChatView: View {
                     reminder.repeatMiles = proposal.repeatMiles
                     context.insert(reminder)
                 } else if proposal.operation == "delete" {
+                    deletedReminderIDs = vehicle.maintenanceReminders.map { $0.id.uuidString }
+                    deletedRecordIDs = vehicle.maintenanceRecords.map(\.id)
                     context.delete(vehicle)
                 } else {
                 if let value = proposal.nickname { vehicle.nickname = value }
@@ -199,14 +271,22 @@ struct ChatView: View {
                 if let value = proposal.drivingPurpose { vehicle.drivingPurpose = value }
                 if let value = proposal.drivingPeriod { vehicle.drivingPeriod = value }
                 if let value = proposal.estimatedMilesPerPeriod { vehicle.estimatedMilesPerPeriod = value }
+                if proposal.operation == "update" { vehicleToRefresh = vehicle }
             }
             }
             var updated = messages
             updated[index].proposalStatus = save ? "saved" : "dismissed"
             conversation.transcript = try JSONEncoder().encode(updated)
             try context.save()
+            ReminderNotificationService.cancel(ids: deletedReminderIDs)
+            deletedRecordIDs.forEach { try? ReceiptStorage.remove(id: $0) }
+            if let vehicleToRefresh { Task { await ReminderNotificationService.refresh(vehicle: vehicleToRefresh) } }
             messages = updated; error = nil
-        } catch { context.rollback(); self.error = error.localizedDescription }
+        } catch {
+            context.rollback()
+            let nsError = error as NSError
+            self.error = nsError.domain == "GarageIQ.Chat" ? nsError.localizedDescription : "Unable to save this change. Please try again."
+        }
     }
 
     private func changeError(_ text: String) -> NSError {
@@ -225,19 +305,47 @@ struct ChatView: View {
     }
 
     private func load(_ chat: ChatConversation) {
-        do { messages = try JSONDecoder().decode([ChatMessage].self, from: chat.transcript); conversation = chat; error = nil }
+        consentedVehicleKey = nil
+        do { messages = try JSONDecoder().decode([ChatMessage].self, from: chat.transcript); conversation = chat; loadedConversation = true; error = nil }
         catch { self.error = "This conversation could not be loaded." }
     }
 
+    // Calculate exact totals locally; unknown costs never become zero-cost services.
+    private func costSummary(for vehicle: Vehicle) -> [String: Any] {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM"
+        let records = vehicle.maintenanceRecords
+        func totals(_ items: [MaintenanceRecord]) -> [String: Any] {
+            let total = items.compactMap(\.cost).reduce(Decimal.zero, +)
+            return ["recordedTotalUSD": NSDecimalNumber(decimal: total).stringValue,
+                    "knownCostCount": items.filter { $0.cost != nil }.count,
+                    "missingCostCount": items.filter { $0.cost == nil }.count]
+        }
+        let months = Dictionary(grouping: records) { formatter.string(from: $0.date) }
+        let monthly: [[String: Any]] = months.keys.sorted().map { month in
+            var summary = totals(months[month] ?? [])
+            summary["month"] = month
+            return summary
+        }
+        var result = totals(records)
+        result["monthly"] = monthly
+        return result
+    }
+
     @MainActor private func send() async {
-        guard let url = URL(string: endpoint) else { return }
+        guard !busy else { return }
+        guard canContinueConversation else { error = "Start a new conversation for this vehicle."; return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count <= 12000, messages.count < 40 else { error = "Limit messages to 12,000 characters. Start a new chat after 20 exchanges."; return }
         busy = true; receivedProposal = nil; pending = text; partial = ""; error = nil
         defer { busy = false }
-        let baselines = Dictionary(uniqueKeysWithValues: vehicles.map { ($0.id.uuidString, fingerprint($0)) })
+        let scopedVehicles = selectedVehicle.map { [$0] } ?? []
+        let baselines = Dictionary(uniqueKeysWithValues: scopedVehicles.map { ($0.id.uuidString, fingerprint($0)) })
         let date = ISO8601DateFormatter()
-        let garage: [[String: Any]] = vehicles.map { vehicle in [
+        let garage: [[String: Any]] = scopedVehicles.map { vehicle in [
             "id": vehicle.id.uuidString, "nickname": vehicle.nickname,
             "asOf": date.string(from: .now), "year": vehicle.year, "make": vehicle.make, "model": vehicle.model, "trim": vehicle.trim,
             "confirmedMileage": vehicle.currentMileage, "estimatedMileage": vehicle.estimatedMileage(), "estimated": vehicle.estimatedMilesPerPeriod != nil,
@@ -248,6 +356,7 @@ struct ChatView: View {
             "odometerReadings": vehicle.odometerReadings.suffix(30).map { ["date": date.string(from: $0.date), "mileage": $0.mileage] as [String: Any] },
             "drivingPeriod": vehicle.drivingPeriod ?? "Unknown", "estimatedMilesPerPeriod": vehicle.estimatedMilesPerPeriod as Any? ?? NSNull(),
             "odometerConfirmedDate": vehicle.odometerConfirmedDate.map { date.string(from: $0) } ?? "Unknown",
+            "maintenanceCostSummary": costSummary(for: vehicle),
             "services": vehicle.maintenanceRecords.map { ["service": $0.serviceType, "date": date.string(from: $0.date), "mileage": $0.mileage] as [String: Any] },
             "schedules": vehicle.maintenanceReminders.filter { !$0.completed }.map { ["title": $0.title, "dueDate": $0.dueDate.map { date.string(from: $0) } ?? "Unknown", "dueMileage": $0.dueMileage.map(String.init) ?? "Unknown"] }
         ]
@@ -281,7 +390,7 @@ struct ChatView: View {
                 return ["role": message.role, "content": content]
             }
             let payload = try JSONSerialization.data(withJSONObject: ["requiresDrivingProfileForNewVehicles": true, "supportsServiceRecords": true, "supportsScheduling": true, "supportsVehicleDeletion": true, "supportsVehicleChanges": true, "vehicleContext": snapshot, "messages": history])
-            try await ChatService(endpoint: url).stream(payload: payload, onDelta: { partial += $0 }, onProposal: { receivedProposal = $0 })
+            try await ChatService().stream(payload: payload, onDelta: { partial += $0 }, onProposal: { receivedProposal = $0 })
             try Task.checkCancellation()
             if let proposal = receivedProposal, proposal.needsRequiredDrivingProfile {
                 let question = proposal.drivingProfileQuestion
@@ -291,14 +400,14 @@ struct ChatView: View {
             }
             guard !partial.isEmpty else { throw NSError(domain: "Chat", code: 0, userInfo: [NSLocalizedDescriptionKey: "No reply received. Retry."]) }
             let completed = next + [ChatMessage(role: "assistant", content: partial, proposal: receivedProposal, proposalTarget: receivedProposal.flatMap { p in vehicles.first { $0.id.uuidString == p.vehicleID }.map { "\($0.nickname) \(String($0.year)) \($0.make) \($0.model)" } }, vehicleBaseline: receivedProposal.flatMap { p in p.vehicleID.flatMap { baselines[$0] } }, proposalStatus: receivedProposal == nil ? nil : "pending")]
-            let saved = conversation ?? ChatConversation()
+            let saved = conversation ?? ChatConversation(vehicleID: currentContextID)
             let encoded = try JSONEncoder().encode(completed)
             if conversation == nil { context.insert(saved); saved.title = String(text.prefix(50)) }
             saved.transcript = encoded
             do { try context.save() } catch { context.rollback(); throw error }
             conversation = saved; messages = completed; draft = ""; partial = ""
         } catch {
-            self.error = Task.isCancelled ? "Reply stopped. Your message is ready to resend." : error.localizedDescription
+            self.error = Task.isCancelled ? "Reply stopped. Your message is ready to resend." : GarageIQAPIError.message(for: error)
             partial = ""
         }
     }

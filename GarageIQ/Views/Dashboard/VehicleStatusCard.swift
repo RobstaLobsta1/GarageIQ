@@ -2,27 +2,38 @@ import SwiftUI
 
 struct VehicleStatusCard: View {
     let vehicles: [Vehicle]
+    @Binding var selectedVehicleID: String
     let now: Date
-    @State private var vehicleID: UUID?
     @State private var updating: Vehicle?
 
-    private var vehicle: Vehicle? { vehicles.first { $0.id == vehicleID } ?? vehicles.first }
+    private var vehicle: Vehicle? {
+        vehicles.first { $0.id.uuidString == selectedVehicleID } ?? vehicles.first
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Vehicle status", systemImage: "car.fill").font(.headline)
             if let vehicle {
-                Picker("Vehicle", selection: Binding(get: { vehicle.id }, set: { vehicleID = $0 })) {
-                    ForEach(vehicles) { Text($0.nickname.isEmpty ? "\($0.year) \($0.make) \($0.model)" : $0.nickname).tag($0.id) }
+                Picker("Vehicle", selection: Binding(
+                    get: { vehicle.id.uuidString },
+                    set: { selectedVehicleID = $0 }
+                )) {
+                    ForEach(vehicles) { item in
+                        Text(item.nickname.isEmpty ? "\(item.year) \(item.make) \(item.model)" : item.nickname)
+                            .tag(item.id.uuidString)
+                    }
                 }
-                Text("\(vehicle.currentMileage.formatted()) miles").font(.title2).bold().monospacedDigit()
+                let details = [String(vehicle.year), vehicle.make, vehicle.model, vehicle.trim]
+                    .filter { !$0.isEmpty }.joined(separator: " ")
+                Text(details).font(.subheadline).foregroundStyle(.secondary)
+                Text("\(vehicle.currentMileage.formatted()) miles")
+                    .font(.title2).bold().monospacedDigit()
                 if let confirmed = vehicle.odometerConfirmedDate {
-                    Text("Confirmed \(confirmed.formatted(date: .abbreviated, time: .omitted))").font(.caption).foregroundStyle(.secondary)
+                    Text("Confirmed \(confirmed.formatted(date: .abbreviated, time: .omitted))")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Button("Update odometer", systemImage: "gauge.with.dots.needle.50percent") { updating = vehicle }
+                Button("Update mileage", systemImage: "gauge.with.dots.needle.50percent") { updating = vehicle }
                     .buttonStyle(.borderedProminent)
-            } else {
-                Text("Add a vehicle to start tracking mileage.").foregroundStyle(.secondary)
             }
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)

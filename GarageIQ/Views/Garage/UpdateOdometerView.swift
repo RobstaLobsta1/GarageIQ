@@ -38,7 +38,11 @@ struct UpdateOdometerView: View {
             return
         }
         vehicle.confirmMileage(value, at: .now)
-        do { try context.save(); dismiss() }
-        catch { context.rollback(); self.error = "Could not save the reading. \(error.localizedDescription)" }
+        do {
+            try context.save()
+            Task { await ReminderNotificationService.refresh(vehicle: vehicle) }
+            dismiss()
+        }
+        catch { context.rollback(); self.error = "Could not save the reading. Please try again." }
     }
 }

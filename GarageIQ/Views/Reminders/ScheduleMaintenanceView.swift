@@ -5,17 +5,34 @@ struct ScheduleMaintenanceView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Vehicle.dateAdded, order: .reverse) private var vehicles: [Vehicle]
+    private let reminder: MaintenanceReminder?
     @State private var vehicleID: UUID?
-    @State private var title = "Oil Change"
-    @State private var useDate = true
-    @State private var dueDate = Date.now
-    @State private var useMileage = false
-    @State private var dueMileage = ""
-    @State private var months = ""
-    @State private var miles = ""
-    @State private var notes = ""
-    @State private var notifications = false
+    @State private var title: String
+    @State private var useDate: Bool
+    @State private var dueDate: Date
+    @State private var useMileage: Bool
+    @State private var dueMileage: String
+    @State private var months: String
+    @State private var miles: String
+    @State private var notes: String
+    @State private var notifications: Bool
     @State private var error: String?
+    @State private var alertMessage: String?
+    @State private var saving = false
+
+    init(reminder: MaintenanceReminder? = nil, vehicle: Vehicle? = nil) {
+        self.reminder = reminder
+        _vehicleID = State(initialValue: reminder?.vehicle?.id ?? vehicle?.id)
+        _title = State(initialValue: reminder?.title ?? "Oil Change")
+        _useDate = State(initialValue: reminder == nil || reminder?.dueDate != nil)
+        _dueDate = State(initialValue: reminder?.dueDate ?? .now)
+        _useMileage = State(initialValue: reminder?.dueMileage != nil)
+        _dueMileage = State(initialValue: reminder?.dueMileage.map(String.init) ?? "")
+        _months = State(initialValue: reminder?.repeatMonths.map(String.init) ?? "")
+        _miles = State(initialValue: reminder?.repeatMiles.map(String.init) ?? "")
+        _notes = State(initialValue: reminder?.notes ?? "")
+        _notifications = State(initialValue: reminder?.notificationEnabled ?? false)
+    }
 
     var body: some View {
         NavigationStack {
@@ -33,36 +50,47 @@ struct ScheduleMaintenanceView: View {
                 Section {
                     Toggle("Due by date", isOn: $useDate)
                     if useDate {
-                        DatePicker("First due", selection: $dueDate, displayedComponents: .date)
+                        DatePicker("Due date", selection: $dueDate, displayedComponents: .date)
                         TextField("Repeat every … months (optional)", text: $months).keyboardType(.numberPad)
                     }
                     Toggle("Due by mileage", isOn: $useMileage)
                     if useMileage {
-                        TextField("First due at mileage", text: $dueMileage).keyboardType(.numberPad)
+                        TextField("Due at mileage", text: $dueMileage).keyboardType(.numberPad)
                         TextField("Repeat every … miles (optional)", text: $miles).keyboardType(.numberPad)
                     }
                 } header: { Text("Schedule") } footer: {
-                    Text("Choose a date, mileage, or both—whichever comes first. Repeat intervals start from the date and current vehicle mileage when you mark the service complete. Leave intervals blank for a one-time service.")
+                    Text("Choose a date, mileage, or both—whichever comes first. Repeat intervals start from the date and mileage of the recorded service. Leave intervals blank for a one-time service.")
                 }
                 Section("Notes") { TextField("Notes", text: $notes, axis: .vertical) }
-                Section("Alert") { Toggle("Notify me before service is due", isOn: $notifications) }
+                Section {
+                    Toggle("Notify me before service is due", isOn: $notifications)
+                } header: { Text("Alert") } footer: {
+                    Text("Alerts use the date or an estimated mileage deadline. GarageIQ keeps the reminder even if notifications are unavailable.")
+                }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
+            .disabled(saving)
             .scrollContentBackground(.hidden)
             .background(GarageTheme.background)
             .toolbarBackground(GarageTheme.chrome, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .navigationTitle("Schedule Service")
+            .navigationTitle(reminder == nil ? "Schedule Service" : "Edit Reminder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(vehicles.isEmpty) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await save() } }.disabled(vehicles.isEmpty || saving)
+                }
             }
             .onAppear { if vehicleID == nil { vehicleID = vehicles.first?.id } }
+            .alert("Reminder Saved", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
+                Button("OK") { alertMessage = nil; dismiss() }
+            } message: { Text(alertMessage ?? "") }
         }
     }
 
-    private func save() {
+    @MainActor private func save() async {
+        guard !saving else { return }
         guard let vehicle = vehicles.first(where: { $0.id == vehicleID }) else { error = "Choose a vehicle in your Garage."; return }
         let cleanedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let monthText = months.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -72,21 +100,37 @@ struct ScheduleMaintenanceView: View {
         guard !useMileage || deadline.map({ $0 >= 0 }) == true else { error = "Due mileage must be a nonnegative whole number."; return }
         guard !useDate || monthText.isEmpty || Int(monthText).map({ (1...1200).contains($0) }) == true else { error = "Repeat months must be a whole number from 1 to 1200."; return }
         guard !useMileage || mileText.isEmpty || Int(mileText).map({ (1...10000000).contains($0) }) == true else { error = "Repeat miles must be a whole number from 1 to 10,000,000."; return }
-        let reminder = MaintenanceReminder(vehicle: vehicle, title: cleanedTitle, dueDate: useDate ? dueDate : nil, dueMileage: useMileage ? deadline : nil, notes: notes.trimmingCharacters(in: .whitespacesAndNewlines))
-        reminder.repeatMonths = useDate ? Int(monthText) : nil
-        reminder.repeatMiles = useMileage ? Int(mileText) : nil
-        context.insert(reminder)
-        do {
-            try context.save()
-            if notifications {
-                reminder.notificationEnabled = true
-                Task {
-                    let enabled = await ReminderNotificationService.enableAndSchedule(reminder)
-                    await MainActor.run { reminder.notificationEnabled = enabled; try? context.save() }
-                }
-            }
+        saving = true
+        defer { saving = false }
+        let saved = reminder ?? MaintenanceReminder(vehicle: vehicle, title: cleanedTitle)
+        if reminder == nil { context.insert(saved) }
+        saved.vehicle = vehicle
+        saved.title = cleanedTitle
+        saved.dueDate = useDate ? dueDate : nil
+        saved.dueMileage = useMileage ? deadline : nil
+        saved.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.repeatMonths = useDate ? Int(monthText) : nil
+        saved.repeatMiles = useMileage ? Int(mileText) : nil
+        saved.notificationEnabled = notifications
+        do { try context.save() }
+        catch { context.rollback(); self.error = "Could not save the reminder. Please try again."; return }
+
+        guard notifications else {
+            ReminderNotificationService.cancel(saved)
             dismiss()
+            return
         }
-        catch { context.rollback(); self.error = "Could not save the schedule. \(error.localizedDescription)" }
+        switch await ReminderNotificationService.enableAndSchedule(saved) {
+        case .scheduled:
+            dismiss()
+        case .noUpcomingDate:
+            alertMessage = "The reminder is saved. There is no future date to schedule an alert yet; check the deadline or driving forecast."
+        case .denied, .failed:
+            saved.notificationEnabled = false
+            do { try context.save() }
+            catch { context.rollback() }
+            ReminderNotificationService.cancel(saved)
+            alertMessage = "The reminder is saved in GarageIQ, but an alert could not be scheduled. Check notification permissions in Settings and try again."
+        }
     }
 }

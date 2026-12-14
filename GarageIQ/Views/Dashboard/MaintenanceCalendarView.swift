@@ -3,6 +3,7 @@ import SwiftData
 
 struct MaintenanceCalendarView: View {
     let now: Date
+    let vehicleID: UUID
     @Query(filter: #Predicate<MaintenanceReminder> { !$0.completed }) private var reminders: [MaintenanceReminder]
     // Refresh mileage-derived dates when service readings change.
     @Query private var records: [MaintenanceRecord]
@@ -23,8 +24,12 @@ struct MaintenanceCalendarView: View {
         return cells
     }
 
+    private var selectedReminders: [MaintenanceReminder] {
+        reminders.filter { $0.vehicle?.id == vehicleID }
+    }
+
     private var events: [CalendarMaintenanceEvent] {
-        reminders.compactMap { reminder in
+        selectedReminders.compactMap { reminder in
             var dates: [(Date, Bool)] = []
             if let date = reminder.dueDate { dates.append((date, false)) }
             if let mileage = reminder.dueMileage, let vehicle = reminder.vehicle {
@@ -49,7 +54,7 @@ struct MaintenanceCalendarView: View {
     var body: some View {
         let events = events
         let selected = events.filter { calendar.isDate($0.date, inSameDayAs: selectedDate) }
-        let undated = reminders.filter { reminder in !events.contains { $0.id == reminder.id } }
+        let undated = selectedReminders.filter { reminder in !events.contains { $0.id == reminder.id } }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Button { moveMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 36, height: 44) }
@@ -85,7 +90,7 @@ struct MaintenanceCalendarView: View {
             Text(selectedDate.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                 .font(.subheadline.bold())
             if selected.isEmpty {
-                Text(reminders.isEmpty ? "No maintenance scheduled yet." : "No maintenance due on this day.")
+                Text(selectedReminders.isEmpty ? "No maintenance scheduled yet." : "No maintenance due on this day.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(selected) { event in
@@ -123,7 +128,7 @@ struct MaintenanceCalendarView: View {
                 Text("Add driving mileage or dated readings to place mileage-only schedules on the calendar.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if !reminders.isEmpty {
+            if !selectedReminders.isEmpty {
                 Text("Manage and complete schedules in Reminders. Repeating services show their next deadline.")
                     .font(.caption).foregroundStyle(.secondary)
             }

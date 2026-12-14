@@ -24,7 +24,7 @@ struct AddVehicleView: View {
                     TextField("Make", text: $form.make)
                     TextField("Model", text: $form.model)
                     TextField("Trim", text: $form.trim)
-                    TextField("Confirmed odometer mileage", text: $form.currentMileage)
+                    TextField(vehicle == nil ? "Confirmed odometer mileage" : "Correct odometer mileage", text: $form.currentMileage)
                         .keyboardType(.numberPad)
                 }
                 Section {
@@ -46,6 +46,10 @@ struct AddVehicleView: View {
                     }
                 } header: { Text("Required driving profile") } footer: {
                     Text("Enter your vehicle use and typical total miles. Actual odometer and service readings continually refine your forecast. Estimates advance automatically with time, even while the app is closed. Monthly estimates use an average 30.44-day month. Vehicle use describes your routine; it does not add extra miles to your total. Confirm an actual odometer reading anytime to correct the estimate.")
+                }
+                if vehicle != nil {
+                    Text("Use this field to correct an inaccurate reading. For normal updates, choose Update Odometer in Garage or Dashboard.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Optional details") {
                     TextField("VIN", text: $form.vin)
@@ -105,10 +109,11 @@ struct AddVehicleView: View {
         form.apply(to: savedVehicle)
         do {
             try modelContext.save()
+            Task { await ReminderNotificationService.refresh(vehicle: savedVehicle) }
             dismiss()
         } catch {
             modelContext.rollback()
-            saveError = "Your changes could not be saved. Please try again. \(error.localizedDescription)"
+            saveError = "Your changes could not be saved. Please try again."
         }
     }
 }

@@ -100,12 +100,16 @@ struct GarageView: View {
     }
 
     private func delete(_ vehicle: Vehicle) {
+        let reminderIDs = vehicle.maintenanceReminders.map { $0.id.uuidString }
+        let receiptIDs = vehicle.maintenanceRecords.map(\.id)
         modelContext.delete(vehicle)
         do {
             try modelContext.save()
+            ReminderNotificationService.cancel(ids: reminderIDs)
+            for id in receiptIDs { try? ReceiptStorage.remove(id: id) }
         } catch {
             modelContext.rollback()
-            deleteError = "The vehicle could not be deleted. Please try again. \(error.localizedDescription)"
+            deleteError = "The vehicle could not be deleted. Please try again."
         }
     }
 }

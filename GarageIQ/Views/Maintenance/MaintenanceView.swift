@@ -3,10 +3,10 @@ import SwiftData
 
 struct MaintenanceView: View {
     @Query(sort: \Vehicle.dateAdded, order: .reverse) private var vehicles: [Vehicle]
-    @State private var selectedVehicleID: UUID?
+    @AppStorage("selectedVehicleID") private var selectedVehicleID = ""
 
     private var selectedVehicle: Vehicle? {
-        vehicles.first(where: { $0.id == selectedVehicleID }) ?? vehicles.first
+        vehicles.first(where: { $0.id.uuidString == selectedVehicleID }) ?? vehicles.first
     }
 
     var body: some View {
@@ -16,7 +16,7 @@ struct MaintenanceView: View {
                     VStack(spacing: 0) {
                         Picker("Vehicle", selection: Binding(
                             get: { selectedVehicle?.id },
-                            set: { selectedVehicleID = $0 }
+                            set: { selectedVehicleID = $0?.uuidString ?? "" }
                         )) {
                             ForEach(vehicles) { item in
                                 Text("\(item.nickname.isEmpty ? item.make : item.nickname) · \(String(item.year)) \(item.model)")

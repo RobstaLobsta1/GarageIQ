@@ -71,6 +71,23 @@ struct AddMaintenanceRecordView: View {
     private func save() {
         showValidation = true
         guard form.validationErrors.isEmpty, let mileage = form.parsedMileage else { return }
+        // Validate recurrence before mutating the SwiftData context so an overflow
+        // cannot leave a partially inserted service or changed reminder behind.
+        var nextMileage: Int?
+        var nextDate: Date?
+        if let reminder {
+            if let miles = reminder.repeatMiles {
+                let result = mileage.addingReportingOverflow(miles)
+                guard !result.overflow else { saveError = "The next mileage is too large."; return }
+                nextMileage = result.partialValue
+            }
+            if let months = reminder.repeatMonths {
+                guard let date = Calendar.current.date(byAdding: .month, value: months, to: form.date) else {
+                    saveError = "The next service date could not be calculated."; return
+                }
+                nextDate = date
+            }
+        }
         let savedRecord: MaintenanceRecord
         if let record {
             savedRecord = record
@@ -83,23 +100,18 @@ struct AddMaintenanceRecordView: View {
             if reminder.repeatMonths == nil && reminder.repeatMiles == nil {
                 reminder.completed = true
             } else {
-                if let months = reminder.repeatMonths {
-                    reminder.dueDate = Calendar.current.date(byAdding: .month, value: months, to: form.date)
-                } else { reminder.dueDate = nil }
-                if let miles = reminder.repeatMiles {
-                    let result = mileage.addingReportingOverflow(miles)
-                    guard !result.overflow else { saveError = "The next mileage is too large."; return }
-                    reminder.dueMileage = result.partialValue
-                } else { reminder.dueMileage = nil }
+                reminder.dueDate = nextDate
+                reminder.dueMileage = nextMileage
             }
         }
         do {
             try modelContext.save()
-            if let reminder { Task { await ReminderNotificationService.schedule(reminder) } }
+            if let reminder, reminder.completed { ReminderNotificationService.cancel(reminder) }
+            Task { await ReminderNotificationService.refresh(vehicle: vehicle) }
             dismiss()
         } catch {
             modelContext.rollback()
-            saveError = "Your changes could not be saved. \(error.localizedDescription)"
+            saveError = "Your changes could not be saved. Please try again."
         }
     }
 }
