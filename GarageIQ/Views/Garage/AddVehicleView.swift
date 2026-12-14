@@ -4,6 +4,7 @@ import SwiftData
 struct AddVehicleView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("selectedVehicleID") private var selectedVehicleID = ""
     @State private var form: VehicleFormData
     @State private var showValidation = false
     @State private var saveError: String?
@@ -17,36 +18,45 @@ struct AddVehicleView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Vehicle") {
-                    TextField("Nickname", text: $form.nickname)
+                Section {
+                    TextField("Nickname (optional)", text: $form.nickname)
                     TextField("Year", text: $form.year)
                         .keyboardType(.numberPad)
                     TextField("Make", text: $form.make)
                     TextField("Model", text: $form.model)
-                    TextField("Trim", text: $form.trim)
-                    TextField("Confirmed odometer mileage", text: $form.currentMileage)
-                        .keyboardType(.numberPad)
-                }
+                    TextField("Trim (optional)", text: $form.trim)
+                } header: { Text("Vehicle details") }
+                .listRowBackground(GarageTheme.surface)
+
                 Section {
-                    Group {
-                        Picker("Vehicle use (required)", selection: $form.drivingPurpose) {
-                            Text("Choose vehicle use").tag("")
-                            ForEach(["Commuting", "School", "Work / deliveries", "Errands / family", "Leisure / trips", "Mixed use"], id: \.self) { Text($0) }
-                        }
-                        Picker("Estimate period", selection: $form.drivingPeriod) {
-                            Text("Weekly").tag("Weekly")
-                            Text("Monthly").tag("Monthly")
-                        }
-                        TextField("Expected miles per period (required)", text: $form.drivingMiles).keyboardType(.numberPad)
-                        Text("Include all driving for this vehicle: round-trip commutes, work miles, errands, and trips.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    TextField(vehicle == nil ? "Current odometer" : "Correct odometer", text: $form.currentMileage)
+                        .keyboardType(.numberPad)
                     if vehicle != nil {
-                        Toggle("Confirm odometer reading as of today", isOn: $form.confirmOdometer)
+                        Toggle("Confirm reading as of today", isOn: $form.confirmOdometer)
                     }
-                } header: { Text("Required driving profile") } footer: {
-                    Text("Enter your vehicle use and typical total miles. Actual odometer and service readings continually refine your forecast. Estimates advance automatically with time, even while the app is closed. Monthly estimates use an average 30.44-day month. Vehicle use describes your routine; it does not add extra miles to your total. Confirm an actual odometer reading anytime to correct the estimate.")
+                } header: { Text("Mileage") } footer: {
+                    if vehicle != nil {
+                        Text("Use this field to correct an inaccurate reading. For normal updates, choose Update Mileage.")
+                    }
                 }
+                .listRowBackground(GarageTheme.surface)
+
+                Section {
+                    Picker("Vehicle use", selection: $form.drivingPurpose) {
+                        Text("Choose vehicle use").tag("")
+                        ForEach(["Commuting", "School", "Work / deliveries", "Errands / family", "Leisure / trips", "Mixed use"], id: \.self) { Text($0) }
+                    }
+                    Picker("Estimate period", selection: $form.drivingPeriod) {
+                        Text("Weekly").tag("Weekly")
+                        Text("Monthly").tag("Monthly")
+                    }
+                    TextField("Expected miles per period", text: $form.drivingMiles)
+                        .keyboardType(.numberPad)
+                } header: { Text("Driving habits") } footer: {
+                    Text("Vehicle use and expected mileage are required. Your estimate helps predict maintenance and improves with new readings.")
+                }
+                .listRowBackground(GarageTheme.surface)
+
                 Section("Optional details") {
                     TextField("VIN", text: $form.vin)
                         .textInputAutocapitalization(.characters)
@@ -55,6 +65,7 @@ struct AddVehicleView: View {
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                 }
+                .listRowBackground(GarageTheme.surface)
                 if showValidation && !form.validationErrors.isEmpty {
                     Section("Please check these fields") {
                         ForEach(form.validationErrors, id: \.self) { message in
@@ -105,10 +116,12 @@ struct AddVehicleView: View {
         form.apply(to: savedVehicle)
         do {
             try modelContext.save()
+            if vehicle == nil { selectedVehicleID = savedVehicle.id.uuidString }
+            Task { await ReminderNotificationService.refresh(vehicle: savedVehicle) }
             dismiss()
         } catch {
             modelContext.rollback()
-            saveError = "Your changes could not be saved. Please try again. \(error.localizedDescription)"
+            saveError = "Your changes could not be saved. Please try again."
         }
     }
 }

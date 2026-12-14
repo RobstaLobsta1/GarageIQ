@@ -61,6 +61,51 @@ import SwiftData
     context.delete(record)
     try context.save()
     precondition(vehicle.mileageForecast(at: now).observedDailyMiles == 100)
-    print("Vehicle mileage persistence, proposal compatibility, required profile, and service recalculation checks passed")
+    // Validate editing, cost entry and reminder relationships across store reopens.
+    var serviceForm = MaintenanceFormData(vehicle: vehicle)
+    serviceForm.serviceType = " "
+    serviceForm.mileage = "-1"
+    serviceForm.cost = "12.345"
+    precondition(serviceForm.validationErrors.count == 3)
+    serviceForm.serviceType = "Oil Change"
+    serviceForm.mileage = "21000"
+    serviceForm.cost = "89.95"
+    precondition(serviceForm.validationErrors.isEmpty)
+    let savedRecord = MaintenanceRecord(vehicle: vehicle, serviceType: serviceForm.serviceType, mileage: 21000)
+    context.insert(savedRecord)
+    serviceForm.apply(to: savedRecord)
+    let calendar = Calendar.current
+    let noonToday = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: now)!
+    let dueInThreeDays = calendar.date(byAdding: .day, value: 3, to: noonToday)!
+    let testVehicle = Vehicle(year: 2020, make: "Test", model: "Vehicle")
+    let dated = MaintenanceReminder(vehicle: testVehicle, title: "Inspection", dueDate: dueInThreeDays, notificationEnabled: true)
+    let dueAtNine = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: dueInThreeDays)!
+    let expectedAlert = calendar.date(byAdding: .day, value: -1, to: dueAtNine)!
+    precondition(ReminderNotificationService.notificationDate(for: dated, now: noonToday) == expectedAlert)
+    dated.dueDate = noonToday
+    precondition(ReminderNotificationService.notificationDate(for: dated, now: noonToday) == nil)
+    let reminder = MaintenanceReminder(vehicle: vehicle, title: "Oil Change", dueMileage: 26000)
+    reminder.repeatMiles = 5000
+    context.insert(reminder)
+    try context.save()
+    let reopened = try ModelContainer(for: schema, configurations: [configuration])
+    let reopenedContext = ModelContext(reopened)
+    let storedVehicle = try reopenedContext.fetch(FetchDescriptor<Vehicle>()).first!
+    let storedRecord = try reopenedContext.fetch(FetchDescriptor<MaintenanceRecord>()).first!
+    let storedReminder = try reopenedContext.fetch(FetchDescriptor<MaintenanceReminder>()).first!
+    precondition(storedVehicle.id == storedRecord.vehicle?.id && storedVehicle.id == storedReminder.vehicle?.id)
+    precondition(storedRecord.cost == Decimal(string: "89.95"))
+    precondition(storedReminder.dueMileage == 26000 && storedReminder.repeatMiles == 5000)
+    storedRecord.shopName = "Example Shop"
+    storedReminder.dueMileage = 27000
+    try reopenedContext.save()
+    precondition(storedRecord.shopName == "Example Shop" && storedReminder.dueMileage == 27000)
+    reopenedContext.delete(storedVehicle)
+    try reopenedContext.save()
+    let remainingVehicles = try reopenedContext.fetch(FetchDescriptor<Vehicle>())
+    let remainingRecords = try reopenedContext.fetch(FetchDescriptor<MaintenanceRecord>())
+    let remainingReminders = try reopenedContext.fetch(FetchDescriptor<MaintenanceReminder>())
+    precondition(remainingVehicles.isEmpty && remainingRecords.isEmpty && remainingReminders.isEmpty)
+    print("Vehicle and maintenance validation, persistence, notification dates, reminder editing, and cascade deletion checks passed")
 }
 try MainActor.assumeIsolated { try verifyPersistence() }

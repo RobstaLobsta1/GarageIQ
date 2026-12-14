@@ -3,7 +3,15 @@ DerivedData/
 build/
 xcuserdata/
 *.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+*.ipa
+*.dSYM.zip
 
 .env
 .env.*
 !.env.example
+node_modules/
+*.p12
+*.p8
+*.mobileprovision

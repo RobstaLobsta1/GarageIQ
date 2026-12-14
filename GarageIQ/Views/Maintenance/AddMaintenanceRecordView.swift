@@ -21,16 +21,27 @@ struct AddMaintenanceRecordView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Vehicle") {
-                    Text("\(String(vehicle.year)) \(vehicle.make) \(vehicle.model)")
-                    if !vehicle.nickname.isEmpty { Text(vehicle.nickname).foregroundStyle(.secondary) }
-                }
-                Section("Service") {
+                Section {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(vehicle.nickname.isEmpty ? "\(String(vehicle.year)) \(vehicle.make) \(vehicle.model)" : vehicle.nickname)
+                                .font(.headline)
+                            if !vehicle.nickname.isEmpty {
+                                Text("\(String(vehicle.year)) \(vehicle.make) \(vehicle.model)").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "car.fill").foregroundStyle(GarageTheme.accent)
+                    }
+                } header: { Text("Vehicle") }
+                .listRowBackground(GarageTheme.surface)
+                Section("Service details") {
                     TextField("Service type", text: $form.serviceType)
                     DatePicker("Date", selection: $form.date, displayedComponents: .date)
-                    TextField("Mileage", text: $form.mileage)
+                    TextField("Mileage at service", text: $form.mileage)
                         .keyboardType(.numberPad)
                 }
+                .listRowBackground(GarageTheme.surface)
                 Section {
                     TextField("Cost (optional)", text: $form.cost)
                         .keyboardType(.numbersAndPunctuation)
@@ -38,12 +49,14 @@ struct AddMaintenanceRecordView: View {
                 } header: {
                     Text("Cost and shop")
                 } footer: {
-                    Text("Use a decimal point for cost, such as 89.95. Leave blank if unknown.")
+                    Text("Use a decimal point (89.95); leave the cost blank if unknown.")
                 }
+                .listRowBackground(GarageTheme.surface)
                 Section("Notes") {
                     TextField("Notes", text: $form.notes, axis: .vertical)
-                        .lineLimit(4...10)
+                        .lineLimit(3...8)
                 }
+                .listRowBackground(GarageTheme.surface)
                 if showValidation && !form.validationErrors.isEmpty {
                     Section("Please check these fields") {
                         ForEach(form.validationErrors, id: \.self) { Text($0).foregroundStyle(.red) }
@@ -71,6 +84,23 @@ struct AddMaintenanceRecordView: View {
     private func save() {
         showValidation = true
         guard form.validationErrors.isEmpty, let mileage = form.parsedMileage else { return }
+        // Validate recurrence before mutating the SwiftData context so an overflow
+        // cannot leave a partially inserted service or changed reminder behind.
+        var nextMileage: Int?
+        var nextDate: Date?
+        if let reminder {
+            if let miles = reminder.repeatMiles {
+                let result = mileage.addingReportingOverflow(miles)
+                guard !result.overflow else { saveError = "The next mileage is too large."; return }
+                nextMileage = result.partialValue
+            }
+            if let months = reminder.repeatMonths {
+                guard let date = Calendar.current.date(byAdding: .month, value: months, to: form.date) else {
+                    saveError = "The next service date could not be calculated."; return
+                }
+                nextDate = date
+            }
+        }
         let savedRecord: MaintenanceRecord
         if let record {
             savedRecord = record
@@ -83,23 +113,18 @@ struct AddMaintenanceRecordView: View {
             if reminder.repeatMonths == nil && reminder.repeatMiles == nil {
                 reminder.completed = true
             } else {
-                if let months = reminder.repeatMonths {
-                    reminder.dueDate = Calendar.current.date(byAdding: .month, value: months, to: form.date)
-                } else { reminder.dueDate = nil }
-                if let miles = reminder.repeatMiles {
-                    let result = mileage.addingReportingOverflow(miles)
-                    guard !result.overflow else { saveError = "The next mileage is too large."; return }
-                    reminder.dueMileage = result.partialValue
-                } else { reminder.dueMileage = nil }
+                reminder.dueDate = nextDate
+                reminder.dueMileage = nextMileage
             }
         }
         do {
             try modelContext.save()
-            if let reminder { Task { await ReminderNotificationService.schedule(reminder) } }
+            if let reminder, reminder.completed { ReminderNotificationService.cancel(reminder) }
+            Task { await ReminderNotificationService.refresh(vehicle: vehicle) }
             dismiss()
         } catch {
             modelContext.rollback()
-            saveError = "Your changes could not be saved. \(error.localizedDescription)"
+            saveError = "Your changes could not be saved. Please try again."
         }
     }
 }

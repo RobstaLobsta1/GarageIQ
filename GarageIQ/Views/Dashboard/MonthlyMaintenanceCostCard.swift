@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MonthlyMaintenanceCostCard: View {
     let summary: MonthlyMaintenanceSummary
+    let allVehiclesSummary: MonthlyMaintenanceSummary
     let date: Date
 
     var body: some View {
@@ -26,9 +27,17 @@ struct MonthlyMaintenanceCostCard: View {
                 .accessibilityLabel("Total recorded maintenance cost")
                 .accessibilityValue("\(summary.total.formatted(.number.precision(.fractionLength(2)))) dollars")
 
-            Text("Month to date · All vehicles")
+            Text("Month to date · Selected vehicle")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+
+            Text("All vehicles: $\(allVehiclesSummary.total.formatted(.number.precision(.fractionLength(2))))")
+                .font(.subheadline).foregroundStyle(.secondary)
+
+            if allVehiclesSummary.missingCostCount > 0 {
+                Text("All-vehicle total excludes \(allVehiclesSummary.missingCostCount) service\(allVehiclesSummary.missingCostCount == 1 ? "" : "s") with no cost entered.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
 
             Divider()
 

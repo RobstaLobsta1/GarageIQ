@@ -11,8 +11,10 @@ xcrun --sdk macosx swiftc \
     "$garageiq_repo_root/GarageIQ/Models/Vehicle.swift" \
     "$garageiq_repo_root/GarageIQ/Models/MaintenanceRecord.swift" \
     "$garageiq_repo_root/GarageIQ/Models/MaintenanceReminder.swift" \
+    "$garageiq_repo_root/GarageIQ/Services/ReminderNotificationService.swift" \
     "$garageiq_repo_root/GarageIQ/Models/VehicleProposal.swift" \
     "$garageiq_repo_root/GarageIQ/ViewModels/VehicleFormData.swift" \
+    "$garageiq_repo_root/GarageIQ/ViewModels/MaintenanceFormData.swift" \
     "$garageiq_repo_root/Tests/VehicleMileagePersistence/main.swift" \
     -o "$garageiq_build_dir/tests"
 "$garageiq_build_dir/tests" "$garageiq_build_dir/garage.store"

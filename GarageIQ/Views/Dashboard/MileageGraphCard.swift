@@ -4,17 +4,17 @@ import Charts
 
 struct MileageGraphCard: View {
     let vehicles: [Vehicle]
+    @Binding var selectedVehicleID: String
     let now: Date
     // Explicit queries make record edits/deletions refresh the derived forecast.
     @Query private var records: [MaintenanceRecord]
     @Query(filter: #Predicate<MaintenanceReminder> { !$0.completed }) private var reminders: [MaintenanceReminder]
-    @State private var vehicleID: UUID?
     @State private var months = 3
     @State private var mode = MileageForecast.Mode.automatic
     @State private var editingVehicle: Vehicle?
     @State private var selectedDate: Date?
 
-    private var vehicle: Vehicle? { vehicles.first { $0.id == vehicleID } ?? vehicles.first }
+    private var vehicle: Vehicle? { vehicles.first { $0.id.uuidString == selectedVehicleID } ?? vehicles.first }
     private var window: ClosedRange<Date> {
         let calendar = Calendar.current
         let end = calendar.date(byAdding: .month, value: months, to: now) ?? now.addingTimeInterval(90 * 86_400)
@@ -26,11 +26,6 @@ struct MileageGraphCard: View {
             Label("Mileage & maintenance", systemImage: "chart.xyaxis.line")
                 .font(.headline)
             if let vehicle {
-                Picker("Vehicle", selection: Binding(get: { vehicle.id }, set: { vehicleID = $0; selectedDate = nil })) {
-                    ForEach(vehicles) { item in
-                        Text(item.nickname.isEmpty ? "\(item.year) \(item.make) \(item.model)" : item.nickname).tag(item.id)
-                    }
-                }
                 Picker("Forecast horizon", selection: $months) {
                     Text("3 months").tag(3)
                     Text("6 months").tag(6)
@@ -121,7 +116,7 @@ struct MileageGraphCard: View {
             }
             ForEach(history) { reading in
                 PointMark(x: .value("Date", reading.date), y: .value("Miles", reading.mileage))
-                    .foregroundStyle(reading.isService ? Color.mint : Color.white)
+                    .foregroundStyle(reading.isService ? Color.mint : Color.primary)
                     .symbol(reading.isService ? .diamond : .circle)
                     .symbolSize(65)
                     .accessibilityLabel(reading.title)
@@ -152,8 +147,6 @@ struct MileageGraphCard: View {
         legend
         if let selectedDate {
             selection(date: selectedDate, forecast: forecast, history: history, upcoming: upcoming)
-        } else {
-            
         }
         if let rate = forecast.dailyMiles {
             Text("\(forecast.source) · ≈ \((rate * 7).formatted(.number.precision(.fractionLength(0)))) miles/week")
@@ -191,7 +184,7 @@ struct MileageGraphCard: View {
     }
 
     @ViewBuilder private var legendItems: some View {
-        Label("Actual odometer", systemImage: "circle.fill").foregroundStyle(.white)
+        Label("Actual odometer", systemImage: "circle.fill").foregroundStyle(.primary)
         Label("Service", systemImage: "diamond.fill").foregroundStyle(.mint)
         Label("Upcoming", systemImage: "square.fill").foregroundStyle(.orange)
         Label("Predicted mileage", systemImage: "line.diagonal").foregroundStyle(GarageTheme.accent)
